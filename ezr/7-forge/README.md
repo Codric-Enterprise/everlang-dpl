@@ -160,7 +160,7 @@ describes.
 
 ## The crucible
 
-The merge lets each lane run end to end and only compares what comes
+The merge lets each lane run end-to-end and only compares what comes
 out, so an error travels: a lexer that misreads one token hands its
 whole lane a wrong program. Two broken parts in two different lanes
 become a 2-2 split on the result, and the merge has to withhold.
