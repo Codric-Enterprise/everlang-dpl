@@ -20,6 +20,11 @@ reconciles them. This suite checks:
                  lower its confidence, and name the broken part
   7. withholding two broken lanes: the merge must refuse to answer
   8. cli         merge.py's command line and exit codes
+  9-13. crucible the same four lanes piped into crucible.py: the same
+                 answer wherever the merge is unanimous, one broken part
+                 burned out and named, broken parts at different stages
+                 refined out where the merge withholds, two at one stage
+                 still withheld, and crucible.py's command line
 
     python3 tests/lanes_test.py
 
@@ -42,6 +47,7 @@ sys.path.insert(0, str(ROOT / "2-interpreter-python"))
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", SyntaxWarning)
     import algebra  # noqa: E402
+    import crucible  # noqa: E402
     import executors  # noqa: E402
     import lanes  # noqa: E402
     import merge  # noqa: E402
@@ -593,6 +599,219 @@ ok("--anchor reaches every lane", code == 0 and "answer 0  @ 120/256" in out)
 code, out = cli(["-e", "def f(n) = n"])
 ok("definitions with no entry exit 0", code == 0 and "NOENTRY(f)" in out)
 code, out = cli([str(ROOT / "no-such-file.ezr")])
+ok("a missing file is a usage error", code == merge.EXIT_USAGE)
+
+
+def burned(ing: crucible.Ingot) -> List[Tuple[str, str, str]]:
+    return [(s.lane, s.stage, s.part) for s in ing.slag if s.stage != "where"]
+
+
+# ═════════════════════════════════════════════════════════════════════
+section("9. CRUCIBLE: SAME METAL — the crucible changes nothing the merge settles")
+# ═════════════════════════════════════════════════════════════════════
+
+cases: List[Tuple[str, Optional[str], Optional[Config]]] = [
+    (p.read_text(), None, None) for p in corpus_files
+]
+fz = Fuzzer(seed=28)
+for _ in range(600):
+    cases.append((fz.expr(4, []), None, None))
+for _ in range(600):
+    src = fz.program(fz.r.randint(1, 4))
+    _lo, po = lanes.front("L1-regex-master", "P1-recdescent", src)
+    defs = po.ast.defs if po is not None and po.ok else []
+    cases.append((src, None, None))
+    for d in defs:
+        args = ", ".join(str(fz.r.randint(-2, 6)) for _ in d.params)
+        cases.append((src, f"{d.name}({args})", Config(depth=fz.r.choice([3, 10, 100]))))
+
+same = 0
+for src, call, cfg in cases:
+    m = merge.merge(src, call, cfg)
+    if not m.unanimous:
+        continue  # only the Earley position split; covered below
+    ing = crucible.smelt(src, call, cfg)
+    same += 1
+    ok(f"{src!r} {call or ''}: merge {m.answer} crucible {ing.answer}", ing.answer == m.answer)
+    ok(f"{src!r} {call or ''}: nothing burned", ing.pure and not ing.slag)
+    ok(f"{src!r} {call or ''}: same exit", ing.exit_code() == m.exit_code())
+    if m.value is not None and ing.value is not None:
+        ok(f"{src!r}: same value", canon(ing.value) == canon(m.value))
+print(f"  {same} programs come out of the crucible exactly as the merge settles them")
+ok("a real number of programs were compared", same >= 1000)
+
+for p in corpus_files:
+    ing = crucible.smelt(p.read_text())
+    rel = str(p.relative_to(ROOT))
+    ok(f"{rel}: nothing withheld", not ing.withheld)
+    ok(f"{rel}: the grammar's witness agrees", ing.witness_agrees)
+    ok(
+        f"{rel}: anything reported is Earley's known refusal position",
+        all(s.stage == "where" and s.part == "P4-earley" for s in ing.slag),
+    )
+
+# ═════════════════════════════════════════════════════════════════════
+section("10. CRUCIBLE: ONE IMPURITY — burned out, named, priced as the merge prices it")
+# ═════════════════════════════════════════════════════════════════════
+
+
+class MinusOff(executors.Stack):
+    """X3 with a bug: every difference comes out one high."""
+
+    def k_bin_apply(self, op: str) -> None:
+        super().k_bin_apply(op)
+        top = self.vals[-1]
+        if op == "-" and not top.is_z:
+            self.vals[-1] = e_val("op", top.value + 1, top.confidence)
+
+
+with patched(ltable, "L3-dfa", misread_two(ltable["L3-dfa"])):
+    ing, m = crucible.smelt("2 * 3"), merge.merge("2 * 3")
+ok("a broken lexer is burned out", canon(ing.value) == "CONFIDENT:6@192")
+ok("priced exactly as the merge prices it", canon(ing.value) == canon(m.value))
+ok("the lexer and only the lexer is slag", burned(ing) == [("Lane 3", "lexer", "L3-dfa")])
+ok(
+    "its parser, fed the pure tokens, is not slag",
+    ing.pours[1].unanimous and ing.pours[2].unanimous,
+)
+ok("the slag says which token", "token 0" in ing.slag[0].detail)
+
+with patched(table, "P2-pratt", swapped_minus(table["P2-pratt"])):
+    ing = crucible.smelt("5 - 3")
+ok("a broken parser is burned out", canon(ing.value) == "CONFIDENT:2@192")
+ok("the parser and only the parser is slag", burned(ing) == [("Lane 2", "parser", "P2-pratt")])
+
+with patched(executors.EXECUTORS, "X3-stack", OffByOne):
+    ing, m = crucible.smelt("def inc(n) = n + 1", "inc(1)"), merge.merge(
+        "def inc(n) = n + 1", "inc(1)"
+    )
+ok("a broken executor is burned out", burned(ing) == [("Lane 3", "executor", "X3-stack")])
+ok("an earned confidence is scaled the same: 120 -> 90", ing.value.confidence == 90)
+ok("and agrees with the merge", canon(ing.value) == canon(m.value))
+ok("the reason says what was burned", "1 part burned out" in ing.value.reason)
+
+with patched(executors.EXECUTORS, "X1-walker", Crashes):
+    ing = crucible.smelt("2 + 2")
+ok("a crashing part is slag, not a crash", canon(ing.value) == "CONFIDENT:4@192")
+ok("its verdict is recorded", "CRASH[execute/RuntimeError]" in ing.slag[0].detail)
+
+with patched(ltable, "L1-regex-master", misread_two(ltable["L1-regex-master"])):
+    ing = crucible.smelt("def f(n) = n * 3", "f(2)")
+ok(
+    "an impurity in the entry point is burned out on the call",
+    burned(ing) == [("Lane 1", "lexer", "L1-regex-master")] and ing.slag[0].text == "call",
+)
+ok("and the call still answers 6", ing.value is not None and ing.value.value == 6)
+
+# ═════════════════════════════════════════════════════════════════════
+section("11. CRUCIBLE: REFINING — errors burned out where they form, before they spread")
+# ═════════════════════════════════════════════════════════════════════
+
+with (
+    patched(ltable, "L3-dfa", misread_two(ltable["L3-dfa"])),
+    patched(executors.EXECUTORS, "X1-walker", AlsoOff),
+):
+    m = merge.merge("2 + 3")
+    ing = crucible.smelt("2 + 3")
+ok("the merge withholds a lexer in one lane and an executor in another", bool(m.withheld))
+ok("the crucible answers", not ing.withheld and ing.value is not None)
+ok("with the pure value", ing.value.value == 5)
+ok("trusted no further than its weakest pour, 3 of 4", ing.value.confidence == 192)
+ok(
+    "both parts are named at their own stage",
+    burned(ing) == [("Lane 3", "lexer", "L3-dfa"), ("Lane 1", "executor", "X1-walker")],
+)
+ok("Certain becomes Confident", ing.value.state == State.CONFIDENT)
+
+with (
+    patched(ltable, "L4-trie", misread_two(ltable["L4-trie"])),
+    patched(table, "P2-pratt", swapped_minus(table["P2-pratt"])),
+    patched(executors.EXECUTORS, "X3-stack", MinusOff),
+):
+    m = merge.merge("9 - 2")
+    ing = crucible.smelt("9 - 2")
+ok("three lanes, three stages, three broken parts: the merge withholds", bool(m.withheld))
+ok("the crucible still pours 7", ing.value is not None and ing.value.value == 7)
+ok(
+    "and names a lexer, a parser and an executor",
+    burned(ing)
+    == [
+        ("Lane 4", "lexer", "L4-trie"),
+        ("Lane 2", "parser", "P2-pratt"),
+        ("Lane 3", "executor", "X3-stack"),
+    ],
+)
+ok("the report counts three", "3 parts burned out" in ing.value.reason)
+ok("the report lists every burned part", crucible.report(ing).count("burned ") == 3)
+
+with (
+    patched(ltable, "L3-dfa", misread_two(ltable["L3-dfa"])),
+    patched(executors.EXECUTORS, "X3-stack", OffByOne),
+):
+    ing = crucible.smelt("2 + 3")
+ok(
+    "two broken parts in one lane are both found",
+    burned(ing) == [("Lane 3", "lexer", "L3-dfa"), ("Lane 3", "executor", "X3-stack")],
+)
+ok("and the answer is still 5 at 192", canon(ing.value) == "CONFIDENT:5@192")
+
+# ═════════════════════════════════════════════════════════════════════
+section("12. CRUCIBLE: THE BAR — no pure metal, no pour")
+# ═════════════════════════════════════════════════════════════════════
+
+with (
+    patched(executors.EXECUTORS, "X3-stack", OffByOne),
+    patched(executors.EXECUTORS, "X1-walker", AlsoOff),
+):
+    ing = crucible.smelt("1 + 2")
+ok("two broken executors still withhold", bool(ing.withheld))
+ok("as Z(unbound)", ing.value is not None and ing.value.defect == Defect.UNBOUND)
+ok("the exit code says withheld", ing.exit_code() == merge.EXIT_WITHHELD)
+ok("the reason names the executors", "executors split" in ing.withheld)
+
+with (
+    patched(table, "P2-pratt", swapped_minus(table["P2-pratt"])),
+    patched(table, "P4-earley", swapped_minus(table["P4-earley"])),
+):
+    ing = crucible.smelt("9 - 4")
+ok("a 2-2 split on the tree withholds at the tree", "parsers split" in ing.withheld)
+
+with (
+    patched(ltable, "L1-regex-master", misread_two(ltable["L1-regex-master"])),
+    patched(ltable, "L2-handrolled", misread_two(ltable["L2-handrolled"])),
+):
+    ing = crucible.smelt("2 + 2")
+ok("two lexers sharing one bug cannot outvote two", "lexers split" in ing.withheld)
+
+# ═════════════════════════════════════════════════════════════════════
+section("13. CRUCIBLE: CLI")
+# ═════════════════════════════════════════════════════════════════════
+
+
+def ccli(argv: List[str]) -> Tuple[int, str]:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = crucible.main(argv)
+    return code, buf.getvalue()
+
+
+code, out = ccli(["-e", "1 + 2"])
+ok("a value exits 0", code == merge.EXIT_OK and "answer 3  @ 256/256" in out)
+code, out = ccli(["-e", "1 / 0"])
+ok("a Z exits 1", code == merge.EXIT_REFUSED and "misbound" in out)
+code, out = ccli(["-e", "1 +"])
+ok("a refusal exits 1", code == merge.EXIT_REFUSED and "FAIL[parse/unbounded]" in out)
+code, out = ccli([str(ROOT / "examples" / "sum.ezr")])
+ok("examples/sum.ezr is 15 @ 120", code == 0 and "answer 15  @ 120/256" in out)
+code, out = ccli(["-e", "1 + 2", "-v"])
+ok("-v shows every part at every pour", out.count("Lane ") >= 12)
+code, out = ccli(["-e", "def f(n) = n"])
+ok("definitions with no entry exit 0", code == 0 and "NOENTRY(f)" in out)
+with patched(executors.EXECUTORS, "X3-stack", OffByOne):
+    code, out = ccli(["-e", "1 + 2"])
+ok("the report shows the burned part", "burned Lane 3: executor X3-stack" in out)
+ok("and the weakest pour", "(weakest pour 3 of 4)" in out)
+code, out = ccli([str(ROOT / "no-such-file.ezr")])
 ok("a missing file is a usage error", code == merge.EXIT_USAGE)
 
 print(f"\n=== Lanes: {passed} passed, {failed} failed ===\n")

@@ -52,7 +52,7 @@ from __future__ import annotations
 import argparse
 import sys
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from algebra import DEFAULT_DEPTH, Config, Outcome, Trust, canon, show_line
 from ever import E_CERTAIN, Defect, E, State, e_z
@@ -361,15 +361,21 @@ def report(m: Merged, verbose: bool = False) -> str:
     return "\n".join(out)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(prog="merge", description="Run a program down all four lanes.")
+#: What a front end built on the lanes runs: text, call, config and the
+#: verbose flag in; the report and the exit code out.
+Runner = Callable[[str, Optional[str], Config, bool], Tuple[str, int]]
+
+
+def cli(argv: Optional[List[str]], prog: str, description: str, runner: Runner) -> int:
+    """The command line merge.py and crucible.py share."""
+    ap = argparse.ArgumentParser(prog=prog, description=description)
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("file", nargs="?", help="program to run, or - for stdin")
     src.add_argument("-e", "--eval", metavar="EXPR", help="run one expression")
     ap.add_argument("-c", "--call", metavar="EXPR", help="what to evaluate once defined")
     ap.add_argument("-d", "--depth", type=int, default=DEFAULT_DEPTH, help="recursion ceiling")
     ap.add_argument("-a", "--anchor", action="append", default=[], help="treat NAME as anchored")
-    ap.add_argument("-v", "--verbose", action="store_true", help="show every lane")
+    ap.add_argument("-v", "--verbose", action="store_true", help="show every lane at every stage")
     args = ap.parse_args(argv)
     if args.eval is not None:
         text = args.eval
@@ -380,15 +386,24 @@ def main(argv: Optional[List[str]] = None) -> int:
             with open(args.file, encoding="utf-8") as fh:
                 text = fh.read()
         except OSError as exc:
-            print(f"merge: {exc}", file=sys.stderr)
+            print(f"{prog}: {exc}", file=sys.stderr)
             return EXIT_USAGE
     cfg = Config(depth=args.depth, trust=Trust(anchored=set(args.anchor)))
-    m = merge(text, args.call, cfg)
-    print(report(m, args.verbose))
-    return m.exit_code()
+    out, code = runner(text, args.call, cfg, args.verbose)
+    print(out)
+    return code
 
 
-__all__ = ["Vote", "Drift", "Merged", "merge", "localise", "report", "QUORUM", "LANES"]
+def _run(text: str, call: Optional[str], cfg: Config, verbose: bool) -> Tuple[str, int]:
+    m = merge(text, call, cfg)
+    return report(m, verbose), m.exit_code()
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    return cli(argv, "merge", "Run a program down all four lanes.", _run)
+
+
+__all__ = ["Vote", "Drift", "Merged", "merge", "localise", "report", "cli", "QUORUM", "LANES"]
 
 if __name__ == "__main__":
     sys.exit(main())

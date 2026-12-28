@@ -28,6 +28,8 @@ python3 quantum_test.py               # the rhyming corpus (35 assertions)
 python3 merge.py program.ezr          # run a program down all four lanes
 python3 merge.py -e "1 + 2" -v        # every lane, every stage
 python3 ../tests/lanes_test.py        # the lanes, the executors and the merge
+python3 crucible.py -e "1 + 2" -v     # every pour, every part
+python3 ../tests/crucible_test.py     # the lanes piped into one crucible
 ```
 
 `--floor` sets how many programs must be fuzzed before convergence may
@@ -55,6 +57,7 @@ quiet run keeps getting more expensive to stay quiet.
 | `executors.py` | X1 tree walker · X2 compiled closures · X3 stack machine · X4 bytecode |
 | `lanes.py` | four pipelines, each one lexer, one parser and one executor end-to-end |
 | `merge.py` | where the lanes meet: votes at tokens, tree, position and result |
+| `crucible.py` | the lanes piped together at every stage, so a broken part is burned out where it forms |
 | `ratified.json` | the rulings, with the reason for each |
 | `ledger.json` | what the last run did, generation by generation |
 | `counterexamples.json` | what the forge found; every later generation must still satisfy them |
@@ -154,6 +157,40 @@ input is the one that drifted, and the report names that part rather
 than the whole lane. P5 reads the majority's tokens as a witness: it
 says whether the tree the lanes agreed on is the one `GRAMMAR.ebnf`
 describes.
+
+## The crucible
+
+The merge lets each lane run end to end and only compares what comes
+out, so an error travels: a lexer that misreads one token hands its
+whole lane a wrong program. Two broken parts in two different lanes
+become a 2-2 split on the result, and the merge has to withhold.
+
+`crucible.py` pipes the lanes together at every joint instead. Each
+stage runs all four parts, votes with the same consensus tier, and pours
+only the majority's output into all four parts of the next stage:
+
+```text
+text    ->  L1 L2 L3 L4  ->  pure tokens  (dissenting lexers burned out)
+tokens  ->  P1 P2 P3 P4  ->  pure tree    (dissenting parsers burned out)
+tree    ->  X1 X2 X3 X4  ->  pure result  (dissenting executors burned out)
+```
+
+An entry point given with `--call` goes through the same two front-end
+pours. Every burned part is named with the stage it failed at, so an
+impurity is removed where it forms and never reaches the next stage.
+
+| Weakest pour | Answer |
+|---|---|
+| 4 of 4 everywhere | the value, at its own confidence |
+| 3 of 4 | the value scaled by 3/4, every burned part named |
+| 2 of 4 or fewer at any pour | withheld: Z, and the pour where the melt split |
+
+On every program the merge settles unanimously the crucible gives the
+same answer and burns nothing. With one broken part it gives the same
+answer at the same confidence. With broken parts at different stages,
+in one lane or several, it still answers where the merge withholds.
+Two broken parts at the same stage leave no majority to pour, and it
+withholds just as the merge does.
 
 ## The four tiers
 
