@@ -1,0 +1,107 @@
+# everconf CI: tests, build, and a dist artifact on every change under everconf/.
+# Publishing to PyPI happens only when a tag named everconf-pypi-v<version> is
+# pushed, through PyPI trusted publishing (no token stored anywhere). The PyPI
+# project must list this repository, workflow everconf.yml and environment
+# "pypi" as a trusted publisher first.
+
+name: everconf
+
+on:
+  push:
+    branches: ["main", "release/everconf-*"]
+    tags: ["everconf-pypi-v*"]
+    paths:
+      - "everconf/**"
+      - ".github/workflows/everconf.yml"
+  pull_request:
+    paths:
+      - "everconf/**"
+      - ".github/workflows/everconf.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: everconf
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install pytest (test-only; the library has no dependencies)
+        run: python -m pip install --upgrade pip pytest
+      - name: pytest
+        run: python -m pytest -q
+      - name: unittest discover
+        run: python -m unittest discover -s tests
+
+  node-adapter:
+    name: Express adapter client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: node --test
+        run: node --test adapters/express/wrap.test.mjs
+
+  build:
+    name: Build sdist and wheel
+    needs: [test, node-adapter]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install build tooling
+        run: python -m pip install --upgrade pip build twine
+      - name: python -m build
+        run: python -m build
+      - name: twine check
+        run: python -m twine check --strict dist/*
+      - name: Install the wheel and import it outside the source tree
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install dist/*.whl
+          cd /tmp && /tmp/smoke/bin/python -c "import everconf; print(everconf.__version__)"
+      # upload-artifact paths are relative to the workspace, not working-directory.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: everconf-dist
+          path: everconf/dist/
+          if-no-files-found: error
+
+  publish-pypi:
+    name: Publish to PyPI
+    if: startsWith(github.ref, 'refs/tags/everconf-pypi-v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: everconf-dist
+          path: dist/
+      - name: Check the tag matches the built version
+        working-directory: .
+        run: |
+          v="${GITHUB_REF_NAME#everconf-pypi-v}"
+          ls dist/ | grep -q "everconf-${v}-py3-none-any.whl"
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/

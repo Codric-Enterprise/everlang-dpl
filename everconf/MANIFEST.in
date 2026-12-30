@@ -1,0 +1,10 @@
+# Source distribution: the package plus everything needed to read and test it.
+# The wheel ships only the everconf/ package (see [tool.setuptools] packages).
+include LICENSE README.md CHANGELOG.md pyproject.toml
+graft docs
+graft tests
+graft adapters
+graft spec
+
+prune .github-workflow-for-monorepo
+global-exclude *.py[cod] .DS_Store

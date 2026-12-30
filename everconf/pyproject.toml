@@ -1,0 +1,58 @@
+[build-system]
+# 77.0.3 is the first setuptools that accepts an SPDX `license` string
+# together with `license-files` (PEP 639).
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "everconf"
+dynamic = ["version"]
+description = "A value that carries how much you can trust it — confidence-tracked numbers for Python, extracted from the Ever language."
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "Rick (Dreid), Codric Enterprise" }]
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+keywords = [
+    "confidence",
+    "uncertainty",
+    "unknown",
+    "missing-data",
+    "null-safety",
+    "provenance",
+    "data-quality",
+    "trust",
+    "audit-log",
+    "ever",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+[project.urls]
+Homepage = "https://github.com/Codric-Enterprise/everlang-dpl"
+Repository = "https://github.com/Codric-Enterprise/everlang-dpl"
+Documentation = "https://github.com/Codric-Enterprise/everlang-dpl/tree/main/everconf"
+Issues = "https://github.com/Codric-Enterprise/everlang-dpl/issues"
+Changelog = "https://github.com/Codric-Enterprise/everlang-dpl/blob/main/everconf/CHANGELOG.md"
+
+[tool.setuptools]
+packages = ["everconf"]
+
+[tool.setuptools.dynamic]
+version = { attr = "everconf.__version__" }
