@@ -29,7 +29,8 @@ defaults:
 jobs:
   test:
     name: Python ${{ matrix.python-version }}
-    runs-on: ubuntu-latest
+    # ubuntu-latest (26.04) has no Python 3.9 build; 24.04 has 3.9 through 3.14.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
